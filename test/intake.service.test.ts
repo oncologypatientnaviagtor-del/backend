@@ -9,6 +9,7 @@ import {
   statedAppointmentPreference,
   statedConcern,
   statedConsultation,
+  detailsFromConversation,
   statedDetails,
   statedSymptoms,
 } from "../src/services/intake.service";
@@ -128,5 +129,55 @@ describe("intake merge", () => {
         preferred_appointment_timing: null,
       },
     );
+  });
+
+  it("saves a short city answer and the insurance provider", () => {
+    const details = detailsFromConversation([
+      { role: "assistant", content: "Do you have health insurance, and which provider is it?" },
+      { role: "patient", content: "yes. the provide is Aditya Birla" },
+      { role: "assistant", content: "Do you know the approximate insurance coverage?" },
+      { role: "patient", content: "10lakh" },
+      { role: "assistant", content: "Which city are you in?" },
+      { role: "patient", content: "Kochi" },
+      { role: "assistant", content: "What is your zip code?" },
+      { role: "patient", content: "682012" },
+      { role: "assistant", content: "Which city are you currently located in?" },
+      { role: "patient", content: "kochi" },
+      { role: "assistant", content: "What is your date of birth?" },
+      { role: "patient", content: "16-08-1992" },
+      { role: "assistant", content: "What is the name of your health insurance provider?" },
+      { role: "patient", content: "Aditya birla" },
+    ]);
+
+    assert.equal(details.location, "Kochi");
+    assert.equal(details.insurance_information, "Aditya Birla. Coverage: 10lakh");
+    assert.equal(details.age, undefined);
+  });
+
+  it("reads age and gender from 48 old lady", () => {
+    const details = statedDetails(
+      "i am a 48 old lady. i have experienced a lump on my left breast for the past two days. it is fixed and hard.",
+    );
+    assert.equal(details.age, 48);
+    assert.equal(details.gender, "female");
+    assert.equal(details.noticed_when, "Past two days");
+  });
+
+  it("understands lady and place, and saves the hospital and timing answers", () => {
+    assert.equal(statedDetails("I am a lady").gender, "female");
+    assert.equal(statedDetails("my place is Kochi").location, "Kochi");
+
+    const details = detailsFromConversation([
+      { role: "assistant", content: "Which hospital do you prefer?" },
+      { role: "patient", content: "Aster Medcity" },
+      { role: "assistant", content: "What timing would you prefer for the appointment?" },
+      { role: "patient", content: "tomorrow morning" },
+      { role: "assistant", content: "Is there any swelling around the lump?" },
+      { role: "patient", content: "No" },
+    ]);
+
+    assert.equal(details.preferred_location, "Aster Medcity");
+    assert.equal(details.preferred_appointment_timing, "Tomorrow Morning");
+    assert.deepEqual(details.relevant_symptoms, ["Swelling: No"]);
   });
 });

@@ -4,7 +4,7 @@ import { Patient } from "../models/Patient";
 import type { PatientIntake } from "../types/intake";
 import type { WorkflowStatus } from "../types/workflow";
 import { HttpError } from "../utils/httpError";
-import { createEmptyIntake, mergeIntake, preferencesFromMessages, toPatientIntake } from "./intake.service";
+import { createEmptyIntake, detailsFromConversation, emptyFieldsOnly, mergeIntake, preferencesFromMessages, toPatientIntake, unionSymptoms } from "./intake.service";
 import { evaluateSafety } from "./safety.service";
 import { advanceToAppointment, workflowForIntake } from "./workflow.service";
 import { visitTypeForConcern } from "./care-graph.service";
@@ -68,28 +68,63 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
 
   const storedIntake = toPatientIntake(encounter.structuredIntake);
   const fromChat = preferencesFromMessages(encounter.messages);
-  const patientIntake = mergeIntake(storedIntake, {
-    preferred_location: storedIntake.preferred_location ? null : fromChat.preferred_location,
-    preferred_appointment_timing: storedIntake.preferred_appointment_timing ? null : fromChat.preferred_appointment_timing,
-  });
+  const recovered = detailsFromConversation(encounter.messages);
+  const gaps = emptyFieldsOnly(storedIntake, recovered);
+  const patientIntake = {
+    ...mergeIntake(storedIntake, {
+      ...gaps,
+      preferred_location: storedIntake.preferred_location ? null : fromChat.preferred_location ?? gaps.preferred_location ?? null,
+      preferred_appointment_timing: storedIntake.preferred_appointment_timing
+        ? null
+        : fromChat.preferred_appointment_timing ?? gaps.preferred_appointment_timing ?? null,
+    }),
+    relevant_symptoms: unionSymptoms(storedIntake.relevant_symptoms, recovered.relevant_symptoms),
+  };
   const workflowStatus = workflowForIntake(encounter.workflowStatus, patientIntake);
   const preferenceChanged =
     patientIntake.preferred_location !== storedIntake.preferred_location ||
     patientIntake.preferred_appointment_timing !== storedIntake.preferred_appointment_timing;
-  if (workflowStatus !== encounter.workflowStatus || preferenceChanged) {
+  const detailsChanged =
+    patientIntake.age !== storedIntake.age ||
+    patientIntake.gender !== storedIntake.gender ||
+    patientIntake.location !== storedIntake.location ||
+    patientIntake.insurance_information !== storedIntake.insurance_information ||
+    patientIntake.noticed_when !== storedIntake.noticed_when ||
+    patientIntake.duration !== storedIntake.duration ||
+    patientIntake.changes_over_time !== storedIntake.changes_over_time ||
+    patientIntake.previous_diagnosis_or_history !== storedIntake.previous_diagnosis_or_history ||
+    patientIntake.previous_doctor_consultation !== storedIntake.previous_doctor_consultation ||
+    patientIntake.existing_reports !== storedIntake.existing_reports ||
+    patientIntake.relevant_symptoms.join("|") !== storedIntake.relevant_symptoms.join("|");
+  if (workflowStatus !== encounter.workflowStatus || preferenceChanged || detailsChanged) {
     await Encounter.updateOne(
       { sessionId },
       {
         workflowStatus,
+        "structuredIntake.age": patientIntake.age,
+        "structuredIntake.gender": patientIntake.gender,
+        "structuredIntake.location": patientIntake.location,
+        "structuredIntake.insurance_information": patientIntake.insurance_information,
+        "structuredIntake.noticed_when": patientIntake.noticed_when,
+        "structuredIntake.duration": patientIntake.duration,
+        "structuredIntake.changes_over_time": patientIntake.changes_over_time,
+        "structuredIntake.previous_diagnosis_or_history": patientIntake.previous_diagnosis_or_history,
+        "structuredIntake.previous_doctor_consultation": patientIntake.previous_doctor_consultation,
+        "structuredIntake.existing_reports": patientIntake.existing_reports,
+        "structuredIntake.relevant_symptoms": patientIntake.relevant_symptoms,
         "structuredIntake.preferred_location": patientIntake.preferred_location,
         "structuredIntake.preferred_appointment_timing": patientIntake.preferred_appointment_timing,
       },
     );
   }
-  if (preferenceChanged) {
+  if (preferenceChanged || detailsChanged) {
     await Patient.updateOne(
       { patientId: encounter.patientId },
       {
+        age: patientIntake.age,
+        gender: patientIntake.gender,
+        location: patientIntake.location,
+        insuranceInformation: patientIntake.insurance_information,
         "preferences.preferredLocation": patientIntake.preferred_location,
         "preferences.preferredAppointmentTiming": patientIntake.preferred_appointment_timing,
       },

@@ -8,13 +8,16 @@ import { linkVisitMap } from "./care-graph.service";
 import { applyUploadedReports } from "./document.service";
 import {
   applyStatedSymptoms,
+  detailsFromConversation,
   emptyFieldsOnly,
   mergeIntake,
   statedAppointmentPreference,
   statedConcern,
   statedConsultation,
+  locationFromPatientText,
   statedDetails,
   toPatientIntake,
+  unionSymptoms,
 } from "./intake.service";
 import { AssistantResponseError, sendMessageToAssistant } from "./assistant.service";
 import { normalizeLyzrPayload } from "./lyzr.service";
@@ -56,12 +59,23 @@ export async function handlePatientMessage(sessionId: string, message: string): 
       )
     : "";
 
+  const history = encounter.messages.map((message) => ({ role: message.role, content: message.content }));
+  const storedIntake = toPatientIntake(encounter.structuredIntake);
+  const fromConversation = detailsFromConversation([...history, { role: "patient", content: cleanMessage }]);
+  let patientIntake = mergeIntake(storedIntake, emptyFieldsOnly(storedIntake, fromConversation));
+  patientIntake = {
+    ...patientIntake,
+    relevant_symptoms: unionSymptoms(patientIntake.relevant_symptoms, fromConversation.relevant_symptoms),
+  };
+  patientIntake = mergeIntake(patientIntake, statedAppointmentPreference(cleanMessage, "patient"));
+
   let turn;
   try {
     turn = await sendMessageToAssistant({
-      history: encounter.messages.map((message) => ({ role: message.role, content: message.content })),
+      history,
       question: cleanMessage,
       message: reportContextForQuestion(cleanMessage, reportText),
+      intake: patientIntake,
     });
   } catch (error) {
     if (error instanceof AssistantResponseError) {
@@ -71,8 +85,8 @@ export async function handlePatientMessage(sessionId: string, message: string): 
     throw new HttpError(502, ASSISTANT_UNAVAILABLE);
   }
 
-  let patientIntake = applyUploadedReports(
-    mergeIntake(toPatientIntake(encounter.structuredIntake), turn.intake),
+  patientIntake = applyUploadedReports(
+    mergeIntake(patientIntake, turn.intake),
     (encounter.documents ?? []).map((document) => document.originalName),
   );
   patientIntake = mergeIntake(patientIntake, normalizeLyzrPayload({ response: cleanMessage }).intake);
@@ -81,6 +95,10 @@ export async function handlePatientMessage(sessionId: string, message: string): 
     if (concern) patientIntake = mergeIntake(patientIntake, { concern });
   }
   patientIntake = mergeIntake(patientIntake, emptyFieldsOnly(patientIntake, statedDetails(cleanMessage)));
+  if (!patientIntake.location?.trim()) {
+    const earlierLocation = locationFromPatientText(encounter.messages);
+    if (earlierLocation) patientIntake = mergeIntake(patientIntake, { location: earlierLocation });
+  }
   patientIntake = {
     ...patientIntake,
     relevant_symptoms: applyStatedSymptoms(patientIntake.relevant_symptoms, cleanMessage),

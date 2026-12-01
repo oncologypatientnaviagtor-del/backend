@@ -4,6 +4,7 @@ import {
   type IntakePatch,
   type PatientIntake,
 } from "../types/intake";
+import { topicsAsked } from "./follow-up";
 
 export function createEmptyIntake(): PatientIntake {
   return {
@@ -134,18 +135,15 @@ export function statedDetails(message: string): IntakePatch {
   if (!text) return {};
 
   const patch: IntakePatch = {};
-  const age = text.match(/\b(\d{1,3})\s*-?\s*years?\s*old\b/i);
-  if (age) {
-    const years = Number(age[1]);
-    if (years >= 0 && years <= 130) patch.age = years;
-  }
+  const age = ageFromText(text);
+  if (age != null) patch.age = age;
 
-  const gender = text.match(/\b(male|female|man|woman)\b/i)?.[1]?.toLowerCase();
-  if (gender === "man") patch.gender = "male";
-  else if (gender === "woman") patch.gender = "female";
-  else if (gender) patch.gender = gender;
+  const gender = genderFromText(text);
+  if (gender) patch.gender = gender;
 
-  const location = text.match(/\b(?:located(?:\s+at|\s+in)?|living in|live in|based in)\s+([A-Za-z][A-Za-z .'-]{1,40})/i)?.[1];
+  const location = text.match(
+    /\b(?:located(?:\s+at|\s+in)?|living in|live in|based in|staying in|stay in|city is|town is|place is|location is|i am from|i'm from)\s+([A-Za-z][A-Za-z .'-]{1,40})/i,
+  )?.[1];
   const place = location?.replace(/[.,].*$/, "").trim();
   if (place) patch.location = place;
 
@@ -166,6 +164,196 @@ export function statedDetails(message: string): IntakePatch {
   }
 
   return patch;
+}
+
+function ageFromText(text: string): number | null {
+  const match =
+    text.match(/\b(\d{1,3})\s*-?\s*(?:years?|yrs?)?\s*-?\s*old\b/i) ??
+    text.match(/\b(?:i am|i'm|im|age(?:d)?(?:\s+is)?|aged)\s+(?:a\s+)?(\d{1,3})\b/i);
+  if (!match) return null;
+  const years = Number(match[1]);
+  if (years < 0 || years > 130) return null;
+  return years;
+}
+
+function genderFromText(text: string): string | null {
+  const bare = text.match(/^(?:a\s+)?(lady|woman|female|girl|gentleman|man|male|guy|boy)$/i)?.[1];
+  const described = text.match(/\b(?:i am|i'm|im)\b.{0,40}\b(lady|woman|female|girl|gentleman|man|male|guy|boy)\b/i)?.[1];
+  const aged = text.match(/\b\d{1,3}\s*-?\s*(?:years?|yrs?)?\s*-?\s*old\s+(lady|woman|female|girl|gentleman|man|male|guy|boy)\b/i)?.[1];
+  const inline = text.match(/\b(male|female|man|woman)\b/i)?.[1];
+  const word = (bare ?? described ?? aged ?? inline)?.toLowerCase();
+  if (!word) return null;
+  if (word === "man" || word === "gentleman" || word === "guy" || word === "boy") return "male";
+  if (word === "woman" || word === "lady" || word === "girl") return "female";
+  return word;
+}
+
+const SYMPTOM_LABELS: Record<string, string> = {
+  "whether it is painful": "Pain",
+  "how it feels": "Lump feel",
+  "whether it moves": "Movement",
+  "skin colour": "Skin colour",
+  swelling: "Swelling",
+  warmth: "Warmth",
+  "skin texture": "Skin texture",
+  "discharge or bleeding": "Discharge",
+  "nipple changes": "Nipple",
+  "other lumps": "Other lumps",
+  weight: "Weight",
+  appetite: "Appetite",
+  tiredness: "Tiredness",
+  drowsiness: "Drowsiness",
+  fever: "Fever",
+  "night sweats": "Night sweats",
+  "other pain": "Other pain",
+  "other health changes": "Other change",
+};
+
+const HISTORY_LABELS: Record<string, string> = {
+  "a similar lump before": "Similar lump",
+  "a past cancer or tumour diagnosis": "Past diagnosis",
+  "current conditions": "Conditions",
+  "current medicines": "Medicines",
+  "family history of cancer": "Family history",
+  "past surgery": "Surgery",
+};
+
+const CONSULT_LABELS: Record<string, string> = {
+  "last doctor visit and its reason": "Last visit",
+  "whether a doctor was already consulted about this lump": "Consultation",
+  "a referral": "Referral",
+};
+
+function shortReply(reply: string): string {
+  const clean = reply.replace(/\s+/g, " ").trim();
+  if (clean.length <= 120) return clean;
+  return (clean.split(/[.?!]/)[0] ?? clean).trim().slice(0, 120);
+}
+
+function notedAnswer(label: string, reply: string): string {
+  const value = shortReply(reply);
+  if (/^(no|nope|nah|none)$/i.test(value)) return `${label}: No`;
+  if (/^(yes|yeah|yep)$/i.test(value)) return `${label}: Yes`;
+  return `${label}: ${value}`;
+}
+
+function appendNote(current: string | null | undefined, note: string): string {
+  if (!current?.trim()) return note;
+  if (current.toLowerCase().includes(note.toLowerCase())) return current;
+  return `${current}. ${note}`;
+}
+
+export function unionSymptoms(existing: string[], incoming: string[] | undefined): string[] {
+  const next = [...existing];
+  for (const item of incoming ?? []) {
+    if (!next.some((current) => current.toLowerCase() === item.toLowerCase())) next.push(item);
+  }
+  return next;
+}
+
+function labelValue(value: string): string {
+  const clean = value.trim().replace(/[.,;]+$/, "");
+  if (!/^[A-Za-z][A-Za-z .&'-]*$/.test(clean)) return clean;
+  return clean.replace(/\p{L}+/gu, (word) => word.charAt(0).toUpperCase() + word.slice(1));
+}
+
+function providerFromReply(reply: string): string | null {
+  const named = reply.match(/\b(?:provider|provide|insurer)\s+is\s+([A-Za-z][A-Za-z .&'-]{1,60})/i)?.[1];
+  if (named) return labelValue(named);
+  const trimmed = reply.replace(/\s+/g, " ").trim();
+  if (/^(yes|no|yeah|yep|i have health insurance|health insurance|using health insurance)$/i.test(trimmed)) return null;
+  if (trimmed.length > 60 || trimmed.includes("?")) return null;
+  if (/^\d/.test(trimmed)) return null;
+  return labelValue(trimmed);
+}
+
+function cityFromReply(reply: string): string | null {
+  const trimmed = reply.replace(/\s+/g, " ").trim();
+  if (/^\d{4,6}$/.test(trimmed)) return null;
+  const phrase = trimmed.match(
+    /\b(?:living in|live in|located in|based in|staying in|place is|city is|town is|location is)\s+([A-Za-z][A-Za-z .'-]{1,40})/i,
+  )?.[1];
+  const city = (phrase ?? trimmed).replace(/[.,].*$/, "").trim();
+  if (!/^[A-Za-z][A-Za-z .'-]{1,40}$/.test(city)) return null;
+  return labelValue(city);
+}
+
+export function detailsFromConversation(messages: Array<{ role: string; content: string }>): IntakePatch {
+  const patch: IntakePatch = {};
+  const symptoms: string[] = [];
+  let provider = "";
+  let coverage = "";
+  let pending: string[] = [];
+
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      pending = topicsAsked(message.content);
+      continue;
+    }
+    if (message.role !== "patient") continue;
+
+    const stated = statedDetails(message.content);
+    if (patch.age == null && stated.age != null) patch.age = stated.age;
+    if (!patch.gender && stated.gender) patch.gender = stated.gender;
+    if (!patch.location && stated.location) patch.location = stated.location;
+    if (!patch.concern && stated.concern) patch.concern = stated.concern;
+    if (!patch.noticed_when && stated.noticed_when) patch.noticed_when = stated.noticed_when;
+    if (!patch.duration && stated.duration) patch.duration = stated.duration;
+    if (!patch.previous_diagnosis_or_history && stated.previous_diagnosis_or_history) {
+      patch.previous_diagnosis_or_history = stated.previous_diagnosis_or_history;
+    }
+
+    const reply = message.content;
+    for (const topic of pending) {
+      const symptom = SYMPTOM_LABELS[topic];
+      if (symptom) {
+        const line = notedAnswer(symptom, reply);
+        if (!symptoms.some((item) => item.toLowerCase() === line.toLowerCase())) symptoms.push(line);
+      }
+      const history = HISTORY_LABELS[topic];
+      if (history) patch.previous_diagnosis_or_history = appendNote(patch.previous_diagnosis_or_history, notedAnswer(history, reply));
+      const consult = CONSULT_LABELS[topic];
+      if (consult && !patch.previous_doctor_consultation) patch.previous_doctor_consultation = notedAnswer(consult, reply);
+      if (topic === "a past biopsy or scan" && !patch.existing_reports) patch.existing_reports = notedAnswer("Reports", reply);
+      if (topic === "when it was first noticed" && !patch.noticed_when) {
+        const when = shortReply(reply);
+        patch.noticed_when = when;
+        patch.duration = patch.duration ?? when;
+      }
+      if (topic === "whether its size has changed" && !patch.changes_over_time) patch.changes_over_time = shortReply(reply);
+      if (topic === "current city" && !patch.location) {
+        const city = cityFromReply(reply);
+        if (city) patch.location = city;
+      }
+      if (topic === "insurance and the provider" && !provider) provider = providerFromReply(reply) ?? (/^(no|nope|none)$/i.test(reply.trim()) ? "No insurance" : "");
+      if (topic === "coverage amount" && !coverage) {
+        const amount = shortReply(reply);
+        if (amount && !/^(no|none|not sure|i don't know|dont know)$/i.test(amount)) coverage = amount;
+      }
+      if (topic === "preferred hospital" && !patch.preferred_location) {
+        patch.preferred_location = /^(no|nope|none)$/i.test(reply.trim()) ? "No preferred hospital" : labelValue(shortReply(reply));
+      }
+      if (topic === "how soon they can attend" && !patch.preferred_appointment_timing) {
+        patch.preferred_appointment_timing = labelValue(shortReply(reply));
+      }
+    }
+    pending = [];
+  }
+
+  if (provider || coverage) {
+    patch.insurance_information = provider && coverage ? `${provider}. Coverage: ${coverage}` : provider || `Coverage: ${coverage}`;
+  }
+  if (symptoms.length > 0) patch.relevant_symptoms = symptoms;
+  return patch;
+}
+
+export function locationFromPatientText(messages: Array<{ role: string; content: string }>): string | null {
+  for (const message of messages) {
+    if (message.role !== "patient") continue;
+    const place = statedDetails(message.content).location;
+    if (place) return place;
+  }
+  return null;
 }
 
 export function emptyFieldsOnly(existing: PatientIntake, patch: IntakePatch): IntakePatch {

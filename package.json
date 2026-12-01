@@ -7,7 +7,7 @@
     "build": "tsc --noEmit",
     "start": "tsx src/server.ts",
     "index-knowledge": "tsx src/scripts/index-knowledge.ts",
-    "test": "tsx --test test/lyzr.service.test.ts test/intake.service.test.ts test/document.service.test.ts test/care-graph.service.test.ts test/workflow.service.test.ts test/report-text.service.test.ts test/knowledge-text.test.ts"
+    "test": "tsx --test test/lyzr.service.test.ts test/intake.service.test.ts test/document.service.test.ts test/care-graph.service.test.ts test/workflow.service.test.ts test/report-text.service.test.ts test/knowledge-text.test.ts test/follow-up.test.ts"
   },
   "dependencies": {
     "@langchain/core": "^1.3.2",
