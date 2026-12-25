@@ -17,6 +17,8 @@ const envSchema = z.object({
   NEO4J_USERNAME: z.string().default(""),
   NEO4J_PASSWORD: z.string().default(""),
   NEO4J_DATABASE: z.string().default("neo4j"),
+  LATITUDE_API_KEY: z.string().default(""),
+  LATITUDE_PROJECT_SLUG: z.string().default(""),
 });
 
 export const env = envSchema.parse(process.env);

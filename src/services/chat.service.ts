@@ -20,6 +20,8 @@ import {
   unionSymptoms,
 } from "./intake.service";
 import { AssistantResponseError, sendMessageToAssistant } from "./assistant.service";
+import { knownAnswers, nextUnansweredQuestion } from "./follow-up";
+import { concernForGuideSite, decideGuideAction, guideShareMessage, guideSiteForVisit } from "./guide.service";
 import { normalizeLyzrPayload } from "./lyzr.service";
 import { questionUsesReport, readStoredReportText, reportContextForQuestion } from "./report-text.service";
 import { evaluateSafety } from "./safety.service";
@@ -30,6 +32,7 @@ export interface ChatResult {
   message: string;
   patientIntake: PatientIntake;
   workflowStatus: WorkflowStatus;
+  guide?: { id: "mouth" | "thyroid"; title: string; href: string };
 }
 
 export async function handlePatientMessage(sessionId: string, message: string): Promise<ChatResult> {
@@ -69,20 +72,35 @@ export async function handlePatientMessage(sessionId: string, message: string): 
   };
   patientIntake = mergeIntake(patientIntake, statedAppointmentPreference(cleanMessage, "patient"));
 
+  const guideAction = decideGuideAction({
+    history,
+    message: cleanMessage,
+    concern: patientIntake.concern,
+  });
+
   let turn;
-  try {
-    turn = await sendMessageToAssistant({
-      history,
-      question: cleanMessage,
-      message: reportContextForQuestion(cleanMessage, reportText),
-      intake: patientIntake,
-    });
-  } catch (error) {
-    if (error instanceof AssistantResponseError) {
+  if (guideAction.type === "offer") {
+    turn = { message: guideAction.message, intake: null };
+  } else if (guideAction.type === "share") {
+    const turns = [...history, { role: "patient" as const, content: cleanMessage }];
+    const nextQuestion = nextUnansweredQuestion(knownAnswers(patientIntake, turns));
+    turn = { message: guideShareMessage(guideAction.site, nextQuestion), intake: null };
+  } else {
+    try {
+      turn = await sendMessageToAssistant({
+        history,
+        question: cleanMessage,
+        message: reportContextForQuestion(cleanMessage, reportText),
+        intake: patientIntake,
+        sessionId,
+      });
+    } catch (error) {
+      if (error instanceof AssistantResponseError) {
+        throw new HttpError(502, ASSISTANT_UNAVAILABLE);
+      }
+      logger.warn("assistant_unexpected_failure");
       throw new HttpError(502, ASSISTANT_UNAVAILABLE);
     }
-    logger.warn("assistant_unexpected_failure");
-    throw new HttpError(502, ASSISTANT_UNAVAILABLE);
   }
 
   patientIntake = applyUploadedReports(
@@ -93,6 +111,10 @@ export async function handlePatientMessage(sessionId: string, message: string): 
   if (!patientIntake.concern?.trim()) {
     const concern = statedConcern(cleanMessage);
     if (concern) patientIntake = mergeIntake(patientIntake, { concern });
+  }
+  if (!patientIntake.concern?.trim()) {
+    const site = guideSiteForVisit(patientIntake.concern, history, cleanMessage);
+    if (site) patientIntake = mergeIntake(patientIntake, { concern: concernForGuideSite(site) });
   }
   patientIntake = mergeIntake(patientIntake, emptyFieldsOnly(patientIntake, statedDetails(cleanMessage)));
   if (!patientIntake.location?.trim()) {
@@ -113,7 +135,12 @@ export async function handlePatientMessage(sessionId: string, message: string): 
 
   encounter.messages.push(
     { role: "patient", content: cleanMessage, createdAt: now },
-    { role: "assistant", content: turn.message, createdAt: now },
+    {
+      role: "assistant",
+      content: turn.message,
+      createdAt: now,
+      ...(guideAction.type === "share" ? { guide: guideAction.guide } : {}),
+    },
   );
   encounter.structuredIntake = {
     ...patientIntake,
@@ -149,5 +176,6 @@ export async function handlePatientMessage(sessionId: string, message: string): 
     message: turn.message,
     patientIntake,
     workflowStatus: encounter.workflowStatus,
+    ...(guideAction.type === "share" ? { guide: guideAction.guide } : {}),
   };
 }

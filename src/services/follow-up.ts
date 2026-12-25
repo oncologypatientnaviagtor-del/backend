@@ -146,7 +146,7 @@ export function knownAnswers(
   ) {
     remember(topics, "current city");
   }
-  if (intake.preferred_location?.trim() || /\b(preferred hospital|which hospital)\b/i.test(text)) {
+  if (intake.preferred_location?.trim() || /\bpreferred hospital\b/i.test(text)) {
     remember(topics, "preferred hospital");
   }
   const hasNotSeenDoctor =
@@ -166,6 +166,60 @@ export function knownAnswers(
 
 export function nextUnansweredQuestion(known: string[]): string | null {
   return FOLLOW_UPS.find((item) => !known.includes(item.topic))?.ask ?? null;
+}
+
+const CONCERN_SIGNAL =
+  /\b(lump|bumps?|mass|pain|bleed(?:ing)?|swelling|discharge|breast|throat|neck|armpit|mouth|tongue|thyroid|ulcers?|oral|cancer|tumou?rs?|tumors?|symptom|fever|tired|fatigue|weight|nipple|worried|worry|concerned|concern|sick|diagnosis|dimpl|pucker)\b/i;
+
+function isGreeting(message: string): boolean {
+  const text = message
+    .trim()
+    .toLowerCase()
+    .replace(/[!.,?]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^(?:h+i+|he+y+|hello+|helo+|hiya|howdy|yo|good (?:morning|afternoon|evening|day)|greetings)(?: (?:there|again))?(?: how are you)?$/.test(
+    text,
+  );
+}
+
+function hasRaisedConcern(
+  intake: PatientIntake,
+  turns: Array<{ role: "patient" | "assistant"; content: string }>,
+): boolean {
+  if (intake.concern?.trim() || intake.relevant_symptoms.length > 0) return true;
+  const text = turns
+    .filter((turn) => turn.role === "patient")
+    .map((turn) => turn.content)
+    .join(" ");
+  return CONCERN_SIGNAL.test(text);
+}
+
+function alreadyInvited(turns: Array<{ role: "patient" | "assistant"; content: string }>): boolean {
+  return turns.some(
+    (turn) => turn.role === "assistant" && /what(?:'s| has) been (?:on your mind|worrying you)/i.test(turn.content),
+  );
+}
+
+export function humanReply(input: {
+  message: string;
+  intake: PatientIntake;
+  turns: Array<{ role: "patient" | "assistant"; content: string }>;
+  nextQuestion: string | null;
+}): string | null {
+  if (!hasRaisedConcern(input.intake, input.turns)) {
+    if (alreadyInvited(input.turns)) {
+      return "I'm still here. Whenever you're ready, tell me what's been worrying you. A few words is enough.";
+    }
+    if (isGreeting(input.message)) {
+      return "Hi. It's good to hear from you. Whenever you're ready, tell me what's been on your mind. You can describe it in your own words, and I'll help you with the next step.";
+    }
+    return "I'm here with you. Tell me what's been on your mind, in your own words, and I'll help you with the next step.";
+  }
+  if (isGreeting(input.message) && input.nextQuestion) {
+    return `Hi. We can pick up from here. ${input.nextQuestion}`;
+  }
+  return null;
 }
 
 export function withoutCannedThanks(text: string): string {

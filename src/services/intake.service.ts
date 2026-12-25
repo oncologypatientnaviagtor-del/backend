@@ -373,6 +373,12 @@ export function statedConcern(message: string): string | null {
   const side = text.match(/\blump\b.{0,40}\b(right|left)\s+breast\b/i)?.[1]?.toLowerCase();
   if (side) return `Lump on the ${side} breast`;
   if (/\blump\b/i.test(text) && /\bbreast\b/i.test(text)) return "Breast lump";
+  if (/\bthyroid\b/i.test(text) || (/\bneck\b/i.test(text) && /\b(lump|swelling|nodule|swollen)\b/i.test(text))) {
+    return "Thyroid or neck concern";
+  }
+  if (/\b(mouth|oral|tongue|gums?)\b/i.test(text) || /\b(white|red|black)\s+patch\b/i.test(text)) {
+    return "Mouth concern";
+  }
 
   const explicit = text.match(/\b(?:my concern is|i am concerned about|i'm concerned about)\s+(.+?)(?:\.|$)/i)?.[1]?.trim();
   if (explicit && !/^it\b/i.test(explicit)) return explicit.charAt(0).toUpperCase() + explicit.slice(1);

@@ -1,11 +1,21 @@
 import { Schema, model, type InferSchemaType } from "mongoose";
 import { WORKFLOW_STATUSES } from "../types/workflow";
 
+const guideSchema = new Schema(
+  {
+    id: { type: String, enum: ["mouth", "thyroid"], required: true },
+    title: { type: String, required: true },
+    href: { type: String, required: true },
+  },
+  { _id: false },
+);
+
 const messageSchema = new Schema(
   {
     role: { type: String, enum: ["patient", "assistant"], required: true },
     content: { type: String, required: true },
     createdAt: { type: Date, required: true },
+    guide: { type: guideSchema, default: undefined },
   },
   { _id: false },
 );

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { knownAnswers, nextUnansweredQuestion, questionOrder, withoutCannedThanks } from "../src/services/follow-up";
+import { humanReply, knownAnswers, nextUnansweredQuestion, questionOrder, withoutCannedThanks } from "../src/services/follow-up";
 import { createEmptyIntake } from "../src/services/intake.service";
 
 describe("follow-up questions", () => {
@@ -108,6 +108,52 @@ describe("follow-up questions", () => {
     assert.equal(known.includes("preferred hospital"), true);
     assert.equal(known.includes("how soon they can attend"), true);
     assert.equal(/hospital|timing|how soon/i.test(next), false);
+  });
+
+  it("greets a person who has not described a concern yet", () => {
+    const reply = humanReply({
+      message: "hi",
+      intake: createEmptyIntake(),
+      turns: [{ role: "patient", content: "hi" }],
+      nextQuestion: "Where is the lump?",
+    });
+
+    assert.match(reply ?? "", /hi/i);
+    assert.doesNotMatch(reply ?? "", /lump/i);
+  });
+
+  it("keeps inviting them until they describe a concern", () => {
+    const reply = humanReply({
+      message: "Hello! How are you?",
+      intake: createEmptyIntake(),
+      turns: [
+        { role: "patient", content: "hi" },
+        { role: "assistant", content: "Hi. It's good to hear from you. Whenever you're ready, tell me what's been on your mind." },
+        { role: "patient", content: "Hello! How are you?" },
+      ],
+      nextQuestion: "Where is the lump?",
+    });
+
+    assert.match(reply ?? "", /ready|mind|worry/i);
+    assert.doesNotMatch(reply ?? "", /lump/i);
+  });
+
+  it("asks where the lump is only after the person has mentioned one", () => {
+    const before = humanReply({
+      message: "I need some help",
+      intake: createEmptyIntake(),
+      turns: [{ role: "patient", content: "I need some help" }],
+      nextQuestion: "Where is the lump?",
+    });
+    const after = humanReply({
+      message: "I noticed a lump",
+      intake: createEmptyIntake(),
+      turns: [{ role: "patient", content: "I noticed a lump" }],
+      nextQuestion: "Where is the lump?",
+    });
+
+    assert.doesNotMatch(before ?? "", /lump/i);
+    assert.equal(after, null);
   });
 
   it("removes a repeated thank-you opening", () => {

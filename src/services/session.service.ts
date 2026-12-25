@@ -18,7 +18,12 @@ export interface SessionSummary {
 export interface SessionDetail extends SessionSummary {
   updatedAt: string;
   workflowStatus: WorkflowStatus;
-  messages: Array<{ role: "patient" | "assistant"; content: string; createdAt: string }>;
+  messages: Array<{
+    role: "patient" | "assistant";
+    content: string;
+    createdAt: string;
+    guide?: { id: "mouth" | "thyroid"; title: string; href: string };
+  }>;
   patientIntake: PatientIntake;
   visitType: string | null;
 }
@@ -141,6 +146,15 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
       role: message.role,
       content: message.content,
       createdAt: message.createdAt.toISOString(),
+      ...(message.guide
+        ? {
+            guide: {
+              id: message.guide.id,
+              title: message.guide.title,
+              href: message.guide.href,
+            },
+          }
+        : {}),
     })),
     patientIntake,
     visitType: visitTypeForConcern(patientIntake.concern),
